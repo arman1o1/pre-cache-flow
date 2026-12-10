@@ -3,23 +3,22 @@
 venv/
 env/
 
-# Python bytecode and caches
+# Python bytecode, build artifacts, and tool caches
 __pycache__/
-*.pyc
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
 .pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
 
 # Environment files
 .env
 .env.*
-
-# Agent configs and telemetry logs
-.agents/
-.gemini/
-*.webm
-
-# Application database artifacts
-*.db
-safety_audit.db
 
 # Editor and OS metadata
 .vscode/
@@ -27,5 +26,7 @@ safety_audit.db
 Thumbs.db
 .DS_Store
 
-# Generated results directory
+# Generated results and logs
 results/
+logs/
+*.log
