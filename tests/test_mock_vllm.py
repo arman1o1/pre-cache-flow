@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -31,6 +32,34 @@ def test_prefix_cache_simulator_chained_block_hashing() -> None:
     res4 = sim.record_prompt("a b c d e f g h")
     assert res4.hit_blocks == 2
     assert res4.hit_rate == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize(
+    ("prompt", "total_blocks", "hit_blocks", "hit_tokens", "total_tokens", "hit_rate"),
+    [
+        ("a b c", 1, 0, 0, 6, 0.0),
+        ("a b c d e", 2, 1, 4, 10, 0.8),
+        ("", 0, 0, 0, 0, 0.0),
+    ],
+)
+def test_prefix_cache_simulator_counts_only_full_block_hits(
+    prompt: str,
+    total_blocks: int,
+    hit_blocks: int,
+    hit_tokens: int,
+    total_tokens: int,
+    hit_rate: float,
+) -> None:
+    sim = PrefixCacheSimulator(block_size=4)
+    assert sim.record_prompt(prompt).hit_blocks == 0
+    repeat = sim.record_prompt(prompt)
+
+    assert repeat.total_blocks == total_blocks
+    assert repeat.hit_blocks == hit_blocks
+    assert repeat.hit_rate == pytest.approx(hit_rate)
+    assert sim.hit_tokens == hit_tokens
+    assert sim.total_tokens == total_tokens
+    assert sim.cumulative_hit_rate == pytest.approx(hit_rate / 2)
 
 
 def test_prefix_cache_simulator_reset_clears_state() -> None:
@@ -76,6 +105,33 @@ def test_mock_vllm_metrics_plain_text_and_reset_endpoint() -> None:
             assert "vllm:prefix_cache_hit_rate 0.0000" in metrics_after.text
 
     asyncio.run(_run())
+
+
+def test_mock_vllm_uses_cached_token_fraction_for_latency(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    delays: list[float] = []
+
+    async def capture_sleep(delay: float) -> None:
+        delays.append(delay)
+
+    monkeypatch.setattr("prefix_optimizer.mock_vllm.asyncio", SimpleNamespace(sleep=capture_sleep))
+
+    async def _run() -> None:
+        app = create_mock_vllm_app(block_size=4, miss_ttft=1.0, hit_ttft=0.25, itl=0.0, jitter=0.0)
+        transport = asgi_transport(app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://mock") as client:
+            for _ in range(2):
+                response = await client.post("/v1/completions", json={"prompt": "a b c d e"})
+                assert response.status_code == 200
+
+            response_text = response.json()["choices"][0]["text"]
+            assert "Caching efficiency: 80.0%. Hits: 1/2 blocks." in response_text
+            metrics = await client.get("/metrics")
+            assert "vllm:prefix_cache_hit_rate 0.4000" in metrics.text
+
+    asyncio.run(_run())
+    assert delays == pytest.approx([1.0, 0.4])
 
 
 def test_mock_vllm_streaming_and_malformed_requests() -> None:

@@ -24,18 +24,19 @@ class CacheLookupResult:
     hit_blocks: int
     total_blocks: int
     num_tokens: int
+    hit_tokens: int
 
     @property
     def hit_rate(self) -> float:
-        return self.hit_blocks / self.total_blocks if self.total_blocks > 0 else 0.0
+        """Return the fraction of prompt tokens served from the prefix cache."""
+        return self.hit_tokens / self.num_tokens if self.num_tokens else 0.0
 
 
 class PrefixCacheSimulator:
     """Simulates vLLM Automatic Prefix Caching with chained block hashes.
 
-    Each ``block_size``-token block is hashed together with the hash of the
-    preceding block, so a block only hits if every earlier block in the prefix
-    also matched (matching vLLM's KV-block hashing semantics).
+    Only full ``block_size``-token blocks are hashed and cached. Each hash also
+    includes the preceding block's hash, so a hit requires a matching prefix.
     """
 
     def __init__(
@@ -70,7 +71,7 @@ class PrefixCacheSimulator:
     def _chained_block_hashes(self, tokens: Sequence[str | int]) -> list[str]:
         hashes: list[str] = []
         parent_hash = "ROOT"
-        for i in range(0, len(tokens), self.block_size):
+        for i in range(0, len(tokens) - self.block_size + 1, self.block_size):
             block = tokens[i : i + self.block_size]
             payload = f"{parent_hash}|{'|'.join(map(str, block))}".encode()
             digest = hashlib.sha256(payload).hexdigest()
@@ -93,15 +94,18 @@ class PrefixCacheSimulator:
 
         self._cached_hashes.update(block_hashes)
 
-        total_blocks = len(block_hashes) if block_hashes else 1
+        # Include a partial tail in the displayed block count, but never as a hit.
+        total_blocks = (num_tokens + self.block_size - 1) // self.block_size
+        hit_tokens = hits * self.block_size
         self.requests_count += 1
-        self.hit_tokens += hits * self.block_size
-        self.total_tokens += total_blocks * self.block_size
+        self.hit_tokens += hit_tokens
+        self.total_tokens += num_tokens
 
         return CacheLookupResult(
             hit_blocks=hits,
             total_blocks=total_blocks,
             num_tokens=num_tokens,
+            hit_tokens=hit_tokens,
         )
 
     @property
